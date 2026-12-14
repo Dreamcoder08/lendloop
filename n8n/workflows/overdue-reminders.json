@@ -1,0 +1,67 @@
+{
+  "name": "LendLoop - Daily Overdue Reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "daily-trigger",
+      "name": "Daily 09:00 UTC Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\nconst secret = $env.N8N_HMAC_SECRET;\nconst baseUrl = $env.CONVEX_HTTP_URL;\nif (!secret || !baseUrl) {\n  throw new Error('CONVEX_HTTP_URL and N8N_HMAC_SECRET must be set in environment.');\n}\n\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto\n  .createHmac('sha256', secret)\n  .update(`${timestamp}.`)\n  .digest('hex');\n\nconst response = await this.helpers.httpRequest({\n  method: 'GET',\n  url: `${baseUrl.replace(/\\/$/, '')}/api/n8n/overdue-loans`,\n  headers: {\n    'X-LendLoop-Timestamp': timestamp,\n    'X-LendLoop-Signature': signature\n  },\n  json: true\n});\n\nconst todayIso = response.todayIso || new Date().toISOString().slice(0, 10);\nconst loans = Array.isArray(response.loans) ? response.loans : [];\n\nreturn loans.map((loan) => ({\n  json: {\n    ...loan,\n    todayIso,\n    idempotencyKey: `overdue:${loan.loanId}:${todayIso}`\n  }\n}));"
+      },
+      "id": "fetch-overdue",
+      "name": "Fetch Overdue Loans (Signed GET)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\nconst secret = $env.N8N_HMAC_SECRET;\nconst baseUrl = $env.CONVEX_HTTP_URL;\nconst notifyUrl = $env.N8N_NOTIFICATION_WEBHOOK_URL;\nconst results = [];\n\nfor (const item of $input.all()) {\n  const loan = item.json;\n  const message = `[LendLoop Overdue Reminder] \"${loan.toolName}\" was due on ${loan.endDate}. Please coordinate return with your neighbor.`;\n  let status = 'mocked';\n\n  if (notifyUrl) {\n    await this.helpers.httpRequest({\n      method: 'POST',\n      url: notifyUrl,\n      body: { text: message, loanId: loan.loanId, borrowerId: loan.borrowerId },\n      json: true\n    });\n    status = 'sent';\n  } else {\n    console.log('[LendLoop Mock Overdue Reminder]', JSON.stringify({\n      loanId: loan.loanId,\n      borrowerId: loan.borrowerId,\n      endDate: loan.endDate,\n      idempotencyKey: loan.idempotencyKey\n    }));\n  }\n\n  const payload = {\n    loanId: loan.loanId,\n    idempotencyKey: loan.idempotencyKey,\n    status,\n    summary: `Overdue reminder (${status}) for due date ${loan.endDate}.`\n  };\n  const rawBody = JSON.stringify(payload);\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = 'sha256=' + crypto\n    .createHmac('sha256', secret)\n    .update(`${timestamp}.${rawBody}`)\n    .digest('hex');\n\n  const writeback = await this.helpers.httpRequest({\n    method: 'POST',\n    url: `${baseUrl.replace(/\\/$/, '')}/api/n8n/reminder-status`,\n    headers: {\n      'Content-Type': 'application/json',\n      'X-LendLoop-Timestamp': timestamp,\n      'X-LendLoop-Signature': signature\n    },\n    body: rawBody\n  });\n\n  results.push({ json: { loanId: loan.loanId, idempotencyKey: loan.idempotencyKey, status, writeback } });\n}\n\nreturn results;"
+      },
+      "id": "send-and-writeback",
+      "name": "Send Reminder & Idempotent Write-Back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [740, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "Daily 09:00 UTC Trigger": {
+      "main": [
+        [{ "node": "Fetch Overdue Loans (Signed GET)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fetch Overdue Loans (Signed GET)": {
+      "main": [
+        [{ "node": "Send Reminder & Idempotent Write-Back", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "lendloop-error-handler"
+  },
+  "active": false
+}

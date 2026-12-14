@@ -1,0 +1,35 @@
+{
+  "id": "lendloop-error-handler",
+  "name": "LendLoop - Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "error-trigger",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nconst incident = {\n  service: 'lendloop-n8n',\n  workflow: err.workflow?.name || 'unknown',\n  executionId: err.execution?.id || 'unknown',\n  failedNode: err.execution?.lastNodeExecuted || 'unknown',\n  message: err.execution?.error?.message || 'Unhandled workflow error',\n  timestamp: new Date().toISOString()\n};\n\nconsole.error('[LendLoop Automation Failure]', JSON.stringify(incident));\n\nconst alertUrl = $env.N8N_NOTIFICATION_WEBHOOK_URL;\nif (alertUrl) {\n  await this.helpers.httpRequest({\n    method: 'POST',\n    url: alertUrl,\n    body: { text: `[ALERT] LendLoop n8n failure in ${incident.workflow} (${incident.failedNode}): ${incident.message}` },\n    json: true\n  });\n}\n\nreturn [{ json: incident }];"
+      },
+      "id": "log-and-alert",
+      "name": "Log Structured Failure & Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [{ "node": "Log Structured Failure & Alert", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

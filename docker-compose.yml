@@ -1,0 +1,24 @@
+services:
+  n8n:
+    image: n8nio/n8n:1.80.3
+    container_name: lendloop-n8n
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_HOST=localhost
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://localhost:5678/
+      - GENERIC_TIMEZONE=UTC
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?Set N8N_ENCRYPTION_KEY in .env}
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - CONVEX_HTTP_URL=${CONVEX_HTTP_URL:?Set CONVEX_HTTP_URL in .env}
+      - N8N_HMAC_SECRET=${N8N_HMAC_SECRET:?Set N8N_HMAC_SECRET in .env}
+      - N8N_NOTIFICATION_WEBHOOK_URL=${N8N_NOTIFICATION_WEBHOOK_URL:-}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+
+volumes:
+  n8n_data:
